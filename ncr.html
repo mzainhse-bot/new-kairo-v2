@@ -15,6 +15,8 @@ body{margin:0;background:#F6F7F9;color:#111;overflow-x:hidden}
 .sidebar{position:fixed;top:10px;right:0;width:280px;height:calc(100vh - 10px);background:#0F2A4D;color:#fff;padding:16px 14px;z-index:100;overflow-y:auto;display:flex;flex-direction:column}
 html[dir="ltr"] .sidebar{right:auto;left:0}
 .logo-box{text-align:center;padding:6px 0 14px;border-bottom:1px solid rgba(255,255,255,.12)}.logo-box b{font-size:32px;letter-spacing:3px}.logo-box small{color:#FFB380;font-size:10px}.logo-box em{color:#8AA0B8;font-size:9px;font-style:normal}
+.side-logo{display:block;width:100%;max-width:220px;margin:0 auto 8px;background:#fff;border-radius:12px;padding:6px}
+.top-logo{height:40px;width:auto;mix-blend-mode:multiply}
 .nav-group{margin:12px 0 4px}.nav-head{font-size:11px;font-weight:900;color:#FFB380;padding:0 10px;margin-bottom:6px}
 .sidebar a{display:flex;gap:12px;color:#CBD5E1;text-decoration:none;padding:11px 12px;border-radius:12px;font-size:13px;font-weight:600}.sidebar a:hover{background:rgba(255,255,255,.08);color:#fff}.sidebar a.active{background:#FF6B00;color:#fff;font-weight:900}
 .user-card{margin-top:auto;background:rgba(255,255,255,.08);border-radius:14px;padding:10px;display:flex;gap:10px;align-items:center}.user-card img{width:44px;height:44px;border-radius:50%;border:2px solid #FF6B00}
@@ -50,7 +52,7 @@ table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}table t
 
 <!-- ===== SIDEBAR - جوه الصفحة ===== -->
 <aside class="sidebar" id="sidebar">
-  <div class="logo-box"><b>RMED</b><br><small>HSE MANAGEMENT SYSTEM</small><br><em>Safety Today ... A Better Tomorrow</em></div>
+  <div class="logo-box"><img src="logo.jpeg" alt="RMED Joint Venture" class="side-logo"><small>HSE MANAGEMENT SYSTEM</small><br><em>Safety Today ... A Better Tomorrow</em></div>
   <div class="nav-group"><div class="nav-head">📊 MAIN</div><a href="index.html">🏠 <span data-i18n="home">Home</span></a><a href="dashboard.html">📊 Dashboard</a><a href="supervisor-dashboard.html">👨‍💼 Supervisor Dashboard</a><a href="stats.html">📈 Reports</a></div>
   <div class="nav-group"><div class="nav-head">👷 WORKERS & TRAINING</div><a href="users.html">👥 Users / Employees</a><a href="daily-count.html">🔢 Daily Count</a><a href="induction.html">📋 Induction</a><a href="train.html">🎓 Training</a><a href="weekly.html">📅 Weekly Meeting</a><a href="minutes.html">📝 Minutes of Meeting</a><a href="employee-file.html">📁 Employee Files</a><a href="employee-evaluation.html">🏆 Employee Evaluation</a></div>
   <div class="nav-group"><div class="nav-head">🛡️ SAFETY & INSPECTIONS</div><a href="accidents.html">🚑 Accidents</a><a href="near-miss.html">⚡ Near Miss</a><a href="ncr.html">📄 <span data-i18n="ncr">NCR</span></a><a href="safety-observations.html">👁️ Safety Observations</a><a href="permits.html">📄 Permit to Work</a><a href="scaffolds.html">🪜 Scaffolds</a><a href="first-aid.html">🩹 First Aid</a><a href="power-tools-inspection.html">🔧 Power Tools</a><a href="heavy-equipment.html">🚜 Heavy Equipment</a><a href="lifting-equipment.html">🏗️ Lifting Equipment</a><a href="lifting-accessories.html">🪝 Lifting Accessories</a><a href="safety-harness.html">🦺 Safety Harness</a><a href="vehicles.html">🚐 Vehicles</a><a href="electric-panels.html">⚡ Electric Panels</a><a href="fire-extinguishers.html">🧯 Fire Extinguishers</a><a href="store-inspection.html">🏬 Store Inspection</a></div>
@@ -77,6 +79,7 @@ function logoutShared(){ localStorage.removeItem('currentUser'); localStorage.re
 <div class="main">
 <div class="topbar">
 <button class="menu-btn" onclick="document.getElementById('sidebar').style.display=document.getElementById('sidebar').style.display==='none'?'flex':'none'">☰</button>
+<img src="logo.jpeg" alt="RMED" class="top-logo">
 <div class="search">🔍 <input id="topSearch" placeholder="Search..." oninput="document.getElementById('searchNcr').value=this.value;renderNcr()"></div>
 <div style="margin-inline-start:auto;display:flex;gap:8px;align-items:center">
 <button class="icon-btn" id="soundBtn" onclick="toggleSound()">🔊</button>
