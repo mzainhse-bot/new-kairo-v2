@@ -135,6 +135,7 @@ let months=['January','February','March','April','May','June','July','August','S
 let FB={users:[],observations:[],nearMiss:[],accidents:[]};
 let caches={};
 let lastTop='';
+
 function pick(o,keys){ for(let k of keys){ if(o[k]!==undefined && o[k]!==null && o[k]!=='') return o[k]; } return ''; }
 function normDate(v){
   if(!v) return '';
@@ -147,6 +148,16 @@ function normDate(v){
   return s;
 }
 function cleanName(s){return String(s||'').replace(/\s+/g,' ').trim()}
+function normalizeArabic(s){
+  return String(s||'')
+    .toLowerCase()
+    .replace(/[أإآ]/g,'ا')
+    .replace(/ة/g,'ه')
+    .replace(/ى/g,'ي')
+    .replace(/[\u064B-\u065F]/g,'')
+    .replace(/\s+/g,' ')
+    .trim();
+}
 function cleanPhoto(v){if(!v)return '';if(typeof v==='object')v=v.url||v.src||v.photo||v.img||'';v=String(v||'').trim();if(v.length<10||v==='null')return '';return v}
 function normUser(raw){
   if(!raw||typeof raw!=='object')return null;
@@ -154,6 +165,7 @@ function normUser(raw){
   if(!name)return null;
   return {
     ...raw,
+    _docId:raw._docId||'',
     name,
     photo:cleanPhoto(pick(raw,['photo','img','image','avatar','photoURL'])),
     code:String(pick(raw,['code','employeeCode','empCode'])||'').trim().toLowerCase(),
@@ -164,21 +176,39 @@ function normUser(raw){
 }
 function getPhoto(u){return cleanPhoto(u?.photo||u?.img||u?.image||u?.avatar||'')}
 function isClosed(x){let s=String(pick(x,['status','state'])||'').toLowerCase();return ['closed','done','مغلق','تم'].includes(s)||s.includes('غلق')||s.includes('closed')||s.includes('resolved')||x.closed===true||!!x.closedAt}
-function getReporter(x){return cleanName(pick(x,['reporter','reporterName','createdBy','createdByName','author','reportedBy','uploadedBy','inspector','inspectorName','supervisor','name']))}
-function getReporterEmail(x){return String(pick(x,['reporterEmail','createdByEmail','email','userEmail'])||'').trim().toLowerCase()}
-function getReporterCode(x){return String(pick(x,['reporterCode','createdByCode','employeeCode','empCode','code'])||'').trim().toLowerCase()}
-function getDate(x){return normDate(pick(x,['date','incidentDate','createdAt','timestamp']))}
-// مقارنة السنة والشهر مباشرة من النص بدون مشاكل التوقيت (UTC vs Egypt)
-function inMonth(d){
+function getAnyDate(x){
+  let raw = pick(x,['date','incidentDate','reportDate','createdAt','timestamp','updatedAt','datetime']);
+  return normDate(raw);
+}
+function inMonthFlexible(d){
   if(!d) return false;
-  let p=String(d).split('-');
-  if(p.length>=2){
-    let y=parseInt(p[0],10), m=parseInt(p[1],10)-1;
-    if(!isNaN(y)&&!isNaN(m)) return y===selYear && m===selMonth;
+  let p = String(d).split('-');
+  if(p.length >= 2){
+    let y = parseInt(p[0],10), m = parseInt(p[1],10) - 1;
+    if(!isNaN(y) && !isNaN(m)) return y === selYear && m === selMonth;
   }
   return false;
 }
 function isManager(u){let r=String(u.role||'').toLowerCase();return r.includes('manager')||r.includes('admin')||r.includes('مدير')}
+
+// فحص شامل: هل التقرير ده يخص المستخدم ده بأي طريقة (id / uid / email / code / اسم)؟
+function reportBelongsToUser(r, u){
+  let hay = normalizeArabic(JSON.stringify(r||{}));
+  if(!hay) return false;
+  if(u._docId && u._docId.length > 4 && hay.includes(normalizeArabic(u._docId))) return true;
+  if(u.uid && String(u.uid).length > 4 && hay.includes(normalizeArabic(u.uid))) return true;
+  if(u.email && u.email.length > 4 && hay.includes(normalizeArabic(u.email))) return true;
+  if(u.code && u.code.length >= 2 && hay.includes(normalizeArabic(u.code))) return true;
+  let n = normalizeArabic(u.name);
+  if(n.length > 2 && hay.includes(n)) return true;
+  let parts = n.split(' ').filter(Boolean);
+  if(parts.length >= 2){
+    let two = parts[0]+' '+parts[1];
+    if(two.length > 4 && hay.includes(two)) return true;
+  }
+  return false;
+}
+
 function mergeCache(coll, arr){
   caches[coll]=arr;
   FB.users=[]; FB.observations=[]; FB.nearMiss=[]; FB.accidents=[];
@@ -203,94 +233,128 @@ function mergeCache(coll, arr){
     });
   });
 }
+
 function loadLive(){
  try{
   let db=firebase.firestore();
-  // مستخدمو المنصة فقط (users / employees) - بدون workers
+  // مستخدمو المنصة فقط (users / employees)
   ['users','employees'].forEach(coll=>{
     db.collection(coll).onSnapshot(s=>{
       mergeCache(coll, s.docs.map(d=>({id:coll+':'+d.id,_docId:d.id,...d.data()})));
-      updateLoadStatus(); render();
+      render();
     }, ()=>{});
   });
   // Reports - دمج ومنع التكرار
-  [['observations','observations'],['safetyObservations','observations'],['safety-observations','observations'],['nearMiss','nearMiss'],['near-miss','nearMiss'],['accidents','accidents']].forEach(([coll])=>{
+  [['observations'],['safetyObservations'],['safety-observations'],['nearMiss'],['near-miss'],['accidents']].forEach(([coll])=>{
    db.collection(coll).onSnapshot(s=>{
      mergeCache(coll, s.docs.map(d=>({id:coll+':'+d.id,_docId:d.id,...d.data()})));
-     updateLoadStatus(); render();
+     render();
    }, ()=>{});
   });
  }catch(e){console.log(e)}
 }
-function updateLoadStatus(){
-  document.getElementById('loadStatus').textContent='✅ Live - Users: '+FB.users.length+' | Observations: '+FB.observations.length+' | Near Miss: '+FB.nearMiss.length+' | Accidents: '+FB.accidents.length;
-}
+
 function fillSelects(){let y=document.getElementById('selYear');y.innerHTML='';for(let yy=2024;yy<=2030;yy++){let o=document.createElement('option');o.value=yy;o.text=yy;if(yy===selYear)o.selected=true;y.appendChild(o)}let m=document.getElementById('selMonth');m.innerHTML='';months.forEach((mm,i)=>{let o=document.createElement('option');o.value=i;o.text=mm;if(i===selMonth)o.selected=true;m.appendChild(o)})}
 function exportPDF(){document.title='Employee Of The Month - '+months[selMonth]+' '+selYear+' - RMED';window.print()}
 function initials(u){let n=(u.name||'').trim().split(' ');return ((n[0]||'')[0]||'👷')+((n[1]||'')[0]||'')}
 function imgHTML(u,size,border){let src=getPhoto(u);if(src)return `<img src="${src}" onerror="this.style.display='none'" style="width:${size}px;height:${size}px;object-fit:cover;border-radius:50%;border:3px solid ${border||'#FFD54F'}">`;return `<div style="width:${size}px;height:${size}px;border-radius:50%;background:#111;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900;color:#FFD54F;border:3px solid ${border||'#FFD54F'}">${initials(u)}</div>`}
+
 function render(){
  document.getElementById('periodLabel').textContent='1 '+months[selMonth]+' '+selYear+' - '+new Date(selYear,selMonth+1,0).getDate()+' '+months[selMonth]+' '+selYear+' • Live';
- let allUsers=(FB.users||[]).map(normUser).filter(Boolean);
- let seen=new Set(); allUsers=allUsers.filter(u=>{ let k=u.name.toLowerCase(); if(seen.has(k)) return false; seen.add(k); return true; });
+
+ let allUsers=(FB.users||[]).map(u=>{
+   let n = normUser(u);
+   if(n) n._docId = u._docId || '';
+   return n;
+ }).filter(Boolean);
+
+ let seen=new Set();
+ allUsers=allUsers.filter(u=>{
+   let k=normalizeArabic(u.email || u.name);
+   if(seen.has(k)) return false;
+   seen.add(k);
+   return true;
+ });
  let employees=allUsers.filter(u=>!isManager(u));
- let obs=(FB.observations||[]).filter(x=>inMonth(getDate(x))),near=(FB.nearMiss||[]).filter(x=>inMonth(getDate(x))),acc=(FB.accidents||[]).filter(x=>inMonth(getDate(x)));
- let allReports=[...obs.map(x=>({...x,_type:'Observation'})),...near.map(x=>({...x,_type:'Near Miss'})),...acc.map(x=>({...x,_type:'Accident'}))];
 
- let map={};
- employees.forEach(u=>{
-   let k=u.name.toLowerCase();
-   if(!map[k]) map[k]={user:u,total:0,closed:0,obs:0,near:0,acc:0};
+ let obs=(FB.observations||[]).filter(x=>inMonthFlexible(getAnyDate(x)));
+ let near=(FB.nearMiss||[]).filter(x=>inMonthFlexible(getAnyDate(x)));
+ let acc=(FB.accidents||[]).filter(x=>inMonthFlexible(getAnyDate(x)));
+ let allReports=[
+   ...obs.map(x=>({...x,_type:'Observation'})),
+   ...near.map(x=>({...x,_type:'Near Miss'})),
+   ...acc.map(x=>({...x,_type:'Accident'}))
+ ];
+
+ // فحص لحظي لكل مستخدم وجمع نشاطه
+ let ranked = employees.map(u=>{
+   let total=0, closed=0, obsC=0, nearC=0, accC=0;
+   allReports.forEach(r=>{
+     if(!reportBelongsToUser(r, u)) return;
+     total++;
+     if(isClosed(r)) closed++;
+     if(r._type==='Observation') obsC++;
+     if(r._type==='Near Miss') nearC++;
+     if(r._type==='Accident') accC++;
+   });
+   return {user:u, total, closed, obs:obsC, near:nearC, acc:accC};
  });
 
- // ربط التقارير بالمستخدمين المسجّلين على المنصة فقط (مطابقة دقيقة)
- allReports.forEach(r=>{
-   let rep=cleanName(getReporter(r)).toLowerCase();
-   let repEmail=getReporterEmail(r);
-   let repCode=getReporterCode(r);
-   let matchedKey=null;
-
-   if(repEmail){
-     matchedKey=Object.keys(map).find(k=>map[k].user.email && map[k].user.email===repEmail);
-   }
-   if(!matchedKey && repCode){
-     matchedKey=Object.keys(map).find(k=>map[k].user.code && map[k].user.code===repCode);
-   }
-   if(!matchedKey && rep){
-     matchedKey=Object.keys(map).find(k=>k===rep);
-   }
-   if(!matchedKey) return; // تجاهل أي تقرير مش لمستخدم مسجل على المنصة
-
-   map[matchedKey].total++;
-   if(isClosed(r)) map[matchedKey].closed++;
-   if(r._type==='Observation') map[matchedKey].obs++;
-   if(r._type==='Near Miss') map[matchedKey].near++;
-   if(r._type==='Accident') map[matchedKey].acc++;
+ // الترتيب: الأكثر رفعاً للتقارير أولاً -> ثم الأكثر إغلاقاً -> ثم الأبجدي
+ ranked.sort((a,b)=>{
+   if(b.total!==a.total) return b.total-a.total;
+   if(b.closed!==a.closed) return b.closed-a.closed;
+   return a.user.name.localeCompare(b.user.name,'ar');
  });
 
- // الترتيب: الأكثر رفعاً للتقارير أولاً، ثم الأكثر إغلاقاً عند التساوي
- let ranked=Object.values(map).sort((a,b)=>b.total!==a.total?b.total-a.total:b.closed-a.closed);
  let countedReports=ranked.reduce((s,r)=>s+r.total,0);
+ document.getElementById('loadStatus').textContent=
+   '✅ Live - المستخدمين: '+employees.length+
+   ' | إجمالي تقارير الشهر: '+allReports.length+
+   ' | إجمالي التقارير المحسوبة: '+countedReports;
+
  document.getElementById('totalEmp').textContent='Total: '+ranked.length+' | Reports: '+countedReports;
- let totalClosed=ranked.reduce((s,r)=>s+r.closed,0),totalOpen=countedReports-totalClosed,rate=countedReports?Math.round(totalClosed/countedReports*100):0;
- animateNum('kEmp',ranked.length);animateNum('kRep',countedReports);animateNum('kClosed',totalClosed);animateNum('kOpen',totalOpen);document.getElementById('kRate').textContent=rate+'%';
- let topName=ranked[0]?.user?.name||'-';document.getElementById('kTop').textContent=topName;
+ let totalClosed=ranked.reduce((s,r)=>s+r.closed,0);
+ let totalOpen=Math.max(0, countedReports-totalClosed);
+ let rate=countedReports?Math.round(totalClosed/countedReports*100):0;
+
+ animateNum('kEmp',ranked.length);
+ animateNum('kRep',countedReports);
+ animateNum('kClosed',totalClosed);
+ animateNum('kOpen',totalOpen);
+ document.getElementById('kRate').textContent=rate+'%';
+
+ let topName=(ranked[0] && ranked[0].total>0) ? ranked[0].user.name : 'لا يوجد تقارير';
+ document.getElementById('kTop').textContent=topName;
  if(topName!==lastTop && lastTop!==''){playBeep();document.getElementById('topIcon').classList.add('shake');setTimeout(()=>document.getElementById('topIcon').classList.remove('shake'),2000)}
  lastTop=topName;
- function statsHTML(r){let rate2=r.total?Math.round(r.closed/r.total*100):0;return `<div style="margin-top:10px"><span class="badge badge-blue">📝 Uploaded: ${r.total}</span><span class="badge badge-green">✅ Closed: ${r.closed}</span><span class="badge badge-red">🔓 Open: ${r.total-r.closed}</span><br><span class="badge">👀 Obs: ${r.obs}</span><span class="badge">⚡ Near: ${r.near}</span><span class="badge">🚨 Acc: ${r.acc}</span><br><span class="badge badge-green">Close Rate: ${rate2}%</span></div>`}
+
+ function statsHTML(r){
+   let rate2=r.total?Math.round(r.closed/r.total*100):0;
+   return `<div style="margin-top:10px"><span class="badge badge-blue">📝 Uploaded: ${r.total}</span><span class="badge badge-green">✅ Closed: ${r.closed}</span><span class="badge badge-red">🔓 Open: ${r.total-r.closed}</span><br><span class="badge">👀 Obs: ${r.obs}</span><span class="badge">⚡ Near: ${r.near}</span><span class="badge">🚨 Acc: ${r.acc}</span><br><span class="badge badge-green">Close Rate: ${rate2}%</span></div>`;
+ }
+
  let top1=document.getElementById('top1Box');
- if(ranked.length){let r=ranked[0];top1.innerHTML=`<div class="panel top1"><div class="champion-ribbon">👑 CHAMPION • البطل • موظف الشهر 👑</div><h2 style="margin:6px 0 0;color:#B8860B">🏆 Employee Of The Month - ${months[selMonth]} ${selYear}</h2><p style="color:#B8860B">1st Place • المركز الأول</p>${imgHTML(r.user,150,'#FFD54F')}<h2 style="margin:8px 0 0;font-size:28px">${escapeHtml(r.user.name)}</h2><p style="color:#666">${escapeHtml(r.user.job||'')} ${r.user.code?' - Code: '+escapeHtml(r.user.code):''}</p>${statsHTML(r)}<div class="podium"><div class="p2">2<br><small>${escapeHtml(ranked[1]?.user?.name||'-')}</small></div><div class="p1">1<br><small>${escapeHtml(r.user.name)}</small></div><div class="p3">3<br><small>${escapeHtml(ranked[2]?.user?.name||'-')}</small></div></div></div>`}
- else top1.innerHTML='<div class="panel"><h3>No employees yet - لو عندك داتا قديمة، شوف سطر Live فوق</h3></div>';
+ if(ranked.length && ranked[0].total>0){
+   let r=ranked[0];
+   top1.innerHTML=`<div class="panel top1"><div class="champion-ribbon">👑 CHAMPION • البطل • موظف الشهر 👑</div><h2 style="margin:6px 0 0;color:#B8860B">🏆 Employee Of The Month - ${months[selMonth]} ${selYear}</h2><p style="color:#B8860B">1st Place • المركز الأول</p>${imgHTML(r.user,150,'#FFD54F')}<h2 style="margin:8px 0 0;font-size:28px">${escapeHtml(r.user.name)}</h2><p style="color:#666">${escapeHtml(r.user.job||'')} ${r.user.code?' - Code: '+escapeHtml(r.user.code):''}</p>${statsHTML(r)}<div class="podium"><div class="p2">2<br><small>${escapeHtml(ranked[1]?.total>0?ranked[1].user.name:'-')}</small></div><div class="p1">1<br><small>${escapeHtml(r.user.name)}</small></div><div class="p3">3<br><small>${escapeHtml(ranked[2]?.total>0?ranked[2].user.name:'-')}</small></div></div></div>`;
+ } else {
+   top1.innerHTML='<div class="panel"><h3>⚠️ مفيش نشاط مسجّل في '+months[selMonth]+' '+selYear+'</h3><p style="color:#666">إجمالي تقارير الشهر اللي لقيناها في قاعدة البيانات: <b>'+allReports.length+'</b>.</p></div>';
+ }
+
  let top23=document.getElementById('top23Box');let h='';
- if(ranked[1]){let r=ranked[1];h+=`<div class="panel rank2"><div style="font-size:40px">🥈</div><h3>2nd Place • المركز الثاني</h3>${imgHTML(r.user,120,'#C0C0C0')}<h3>${escapeHtml(r.user.name)}</h3><p style="color:#666">${escapeHtml(r.user.job||'')}</p>${statsHTML(r)}</div>`}
- if(ranked[2]){let r=ranked[2];h+=`<div class="panel rank3"><div style="font-size:40px">🥉</div><h3>3rd Place • المركز الثالث</h3>${imgHTML(r.user,120,'#CD7F32')}<h3>${escapeHtml(r.user.name)}</h3><p style="color:#666">${escapeHtml(r.user.job||'')}</p>${statsHTML(r)}</div>`}
+ if(ranked[1] && ranked[1].total>0){let r=ranked[1];h+=`<div class="panel rank2"><div style="font-size:40px">🥈</div><h3>2nd Place • المركز الثاني</h3>${imgHTML(r.user,120,'#C0C0C0')}<h3>${escapeHtml(r.user.name)}</h3><p style="color:#666">${escapeHtml(r.user.job||'')}</p>${statsHTML(r)}</div>`}
+ if(ranked[2] && ranked[2].total>0){let r=ranked[2];h+=`<div class="panel rank3"><div style="font-size:40px">🥉</div><h3>3rd Place • المركز الثالث</h3>${imgHTML(r.user,120,'#CD7F32')}<h3>${escapeHtml(r.user.name)}</h3><p style="color:#666">${escapeHtml(r.user.job||'')}</p>${statsHTML(r)}</div>`}
  top23.innerHTML=h;
+
  let rest=ranked.slice(3);
  document.getElementById('restBox').innerHTML=rest.length?'<h3>📋 Rest Of Ranking • باقي الترتيب</h3>'+rest.map((r,i)=>`<div class="list-row"><div class="rank-badge">${i+4}</div>${imgHTML(r.user,64,'#FFD54F')}<div style="flex:1"><b style="font-size:16px">${escapeHtml(r.user.name)}</b><div style="color:#666;font-size:13px">${escapeHtml(r.user.job||'')}</div><div style="font-size:13px;margin-top:4px"><span class="badge badge-blue">Uploaded: ${r.total}</span><span class="badge badge-green">Closed: ${r.closed}</span><span class="badge">👀 ${r.obs} | ⚡ ${r.near} | 🚨 ${r.acc}</span></div></div></div>`).join(''):'';
- let notifs=ranked.length?[{text:`🏆 موظف الشهر: ${topName} - ${ranked[0].total} تقرير`}]:[];
+
+ let notifs=(ranked.length && ranked[0].total>0)?[{text:`🏆 موظف الشهر: ${topName} - ${ranked[0].total} تقرير`}]:[];
  document.getElementById('notifCount').textContent=notifs.length;document.getElementById('notifCount').style.display=notifs.length?'flex':'none';
  document.getElementById('notifList').innerHTML=notifs.map(n=>`<div style="padding:10px;border-bottom:1px solid #eee">${escapeHtml(n.text)}</div>`).join('')||'لا توجد إشعارات';
 }
+
 fillSelects();loadLive();
 </script>
 </body>
