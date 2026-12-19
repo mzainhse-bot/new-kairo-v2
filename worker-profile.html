@@ -37,9 +37,15 @@ body{margin:0;background:#F6F7F9;color:#111}
 .search-box{display:flex;gap:8px;margin-top:14px}
 .search-box input{flex:1;padding:12px;border:1.5px solid #ddd;border-radius:12px;outline:none}
 .search-box button{background:#FF6B00;color:#fff;border:none;padding:12px 16px;border-radius:12px;font-weight:900;cursor:pointer}
+.qr-box{display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px 0}
+#qrcode{padding:10px;background:#fff;border:2px solid #0F2A4D;border-radius:12px;display:inline-block}
+.qr-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.qr-btn{background:#0F2A4D;color:#D4AF37;border:none;padding:9px 14px;border-radius:10px;font-weight:800;font-size:13px;cursor:pointer}
+.qr-btn.sec{background:#F9FAFB;color:#0F2A4D;border:1px solid #ddd}
 .debug{background:#FFF3E0;border:1px solid #FFB300;border-radius:12px;padding:10px;font-size:12px;margin-top:14px;display:none;white-space:pre-wrap;word-break:break-all}
 .footer{text-align:center;color:#888;font-size:12px;margin-top:18px}
 @media(max-width:520px){.grid{grid-template-columns:1fr}.profile-head h1{font-size:22px}}
+@media print{.qr-actions,.search-box,#debug{display:none!important}}
 </style>
 </head>
 <body>
@@ -86,6 +92,18 @@ body{margin:0;background:#F6F7F9;color:#111}
       <p style="font-size:11px;color:#999;margin:10px 0 0">آخر تحديث: <span id="p-updated">-</span> • الصفحة دي بتتحدث لوحدها من غير Refresh • المصدر: <span id="p-source">-</span></p>
     </div>
 
+    <div class="card">
+      <h3 class="sec-title">📱 QR Code ملف العامل</h3>
+      <div class="qr-box">
+        <div id="qrcode"></div>
+        <small id="qr-url" style="color:#888;font-size:11px;word-break:break-all;text-align:center">-</small>
+        <div class="qr-actions">
+          <button class="qr-btn" onclick="downloadQR()">⬇️ تحميل QR</button>
+          <button class="qr-btn sec" onclick="window.print()">🖨️ طباعة الملف</button>
+        </div>
+      </div>
+    </div>
+
     <div class="card"><h3 class="sec-title">🎓 التدريبات <span class="count" id="c-train">0</span></h3><div id="list-train"></div></div>
     <div class="card"><h3 class="sec-title">🚑 الحوادث / الإصابات / المخالفات <span class="count" id="c-inc">0</span></h3><div id="list-inc"></div></div>
     <div class="card"><h3 class="sec-title">🦺 مهمات الوقاية PPE من المخزن <span class="count" id="c-ppe">0</span></h3><div id="list-ppe"></div></div>
@@ -96,6 +114,7 @@ body{margin:0;background:#F6F7F9;color:#111}
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="firebase-config.js"></script>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
@@ -106,14 +125,14 @@ const HEALTH_MAP={'سليم':'Healthy','سكر':'Diabetes','ضغط':'Blood Press
 const KIN_MAP={'أب':'Father','أم':'Mother','أخ':'Brother','أخت':'Sister','زوجة':'Wife','زوج':'Husband'};
 const JOB_MAP={'عامل':'Laborer','كهربائي':'Electrician','سباك':'Plumber','نجار':'Carpenter','حداد':'Steel Fixer','مشرف':'Supervisor','مهندس':'Engineer','سائق':'Driver'};
 function T(v,map){return map[String(v||'').trim()]||v||'-'}
-// تنظيف الكود - عشان القديم والجديد يتقارنوا صح
-function cleanCode(s){return String(s||'').trim().toLowerCase().replace(/[\s\-_]/g,'').replace(/rm/g,'')}
-function normWorker(raw, coll){
-  // كل أسماء الحقول القديمة والجديدة
+// تنظيف الكود - يشيل rm من البداية فقط
+function cleanCode(s){return String(s||'').trim().toLowerCase().replace(/[\s\-_]/g,'').replace(/^rm/,'')}
+function normWorker(raw, coll, docId){
   return {
     _coll: coll||'',
+    _id: docId||'',
     name: pick(raw,['name','fullName','employeeName','workerName','Name']),
-    code: String(pick(raw,['code','employeeCode','empCode','workerCode','id','ID','employeeId','userCode'])||''),
+    code: String(pick(raw,['code','employeeCode','empCode','workerCode','id','ID','employeeId','userCode'])||docId||''),
     nationalId: String(pick(raw,['nationalId','nid','idNumber','nationalID','identity','NationalID','national_number'])||''),
     job: pick(raw,['job','profession','position','Job','jobTitle']),
     company: pick(raw,['company','companyName','contractor','Company']),
@@ -131,17 +150,46 @@ function normWorker(raw, coll){
 }
 function openByCode(){let c=document.getElementById('manualCode').value.trim();if(!c)return;location.href='worker-profile.html?code='+encodeURIComponent(c)}
 function openByNational(){let c=document.getElementById('manualNational').value.trim();if(!c)return;location.href='worker-profile.html?code='+encodeURIComponent(c)+'&by=national'}
+
 let params=new URLSearchParams(location.search);
 let CODE=(params.get('code')||params.get('id')||'').trim();
 let currentWorker=null;
-let allData={train:[],inc:[],ppe:[]};
+let allData={trainByColl:{},incByColl:{},ppe:[]};
+let lastQrUrl='';
+
+function buildProfileUrl(x){
+  let base=location.origin+location.pathname;
+  let idVal=x.code||x.nationalId||CODE;
+  let url=base+'?code='+encodeURIComponent(idVal);
+  if(!x.code && x.nationalId) url+='&by=national';
+  return url;
+}
+function renderQR(x){
+  let url=buildProfileUrl(x);
+  if(url===lastQrUrl) return;
+  lastQrUrl=url;
+  let box=document.getElementById('qrcode');
+  box.innerHTML='';
+  document.getElementById('qr-url').textContent=url;
+  if(typeof QRCode!=='undefined'){
+    new QRCode(box,{text:url,width:180,height:180,colorDark:'#0F2A4D',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.H});
+  }
+}
+function downloadQR(){
+  let canvas=document.querySelector('#qrcode canvas');
+  let img=document.querySelector('#qrcode img');
+  let dataUrl=canvas?canvas.toDataURL('image/png'):(img?img.src:'');
+  if(!dataUrl) return;
+  let a=document.createElement('a');
+  a.href=dataUrl;
+  a.download='QR-'+(currentWorker&&currentWorker.code?currentWorker.code:'worker')+'.png';
+  a.click();
+}
 
 function matchDoc(doc,x){
   let hay=JSON.stringify(doc||{}).toLowerCase();
   if(hay.includes('دواء')||hay.includes('medicine')||hay.includes('clinic')||hay.includes('عيادة')) return false;
-  // قارن بكل الاحتمالات: اسم، كود منظف، رقم قومي
   let keys=[x.name,x.code,x.nationalId].filter(Boolean).map(s=>String(s).toLowerCase());
-  // كمان قارن بالكود من غير RM ومن غير -
   let cleanKeys=[cleanCode(x.code), cleanCode(x.nationalId)].filter(Boolean);
   if(keys.some(k=>k&&k.length>2&&hay.includes(k))) return true;
   if(cleanKeys.some(k=>k&&k.length>3&&hay.includes(k))) return true;
@@ -175,12 +223,15 @@ function renderWorker(){
   let ph=document.getElementById('p-photo'), ph2=document.getElementById('p-photo-ph');
   if(x.img){ph.src=x.img;ph.style.display='block';ph2.style.display='none'} else {ph.style.display='none';ph2.style.display='flex'}
   document.title='Worker - '+(x.name||'')+' ('+(x.code||'')+')';
+  renderQR(x);
   renderLists();
 }
 function renderLists(){
   let x=currentWorker; if(!x) return;
-  let trains=allData.train.filter(d=>matchDoc(d,x));
-  let inc=allData.inc.filter(d=>matchDoc(d,x));
+  let allTrain=[].concat(...Object.values(allData.trainByColl));
+  let allInc=[].concat(...Object.values(allData.incByColl));
+  let trains=allTrain.filter(d=>matchDoc(d,x));
+  let inc=allInc.filter(d=>matchDoc(d,x));
   let ppe=allData.ppe.filter(d=>matchDoc(d,x));
   document.getElementById('c-train').textContent=trains.length;
   document.getElementById('c-inc').textContent=inc.length;
@@ -195,8 +246,9 @@ async function init(){
   try{
     let db=firebase.firestore();
     let found=null;
-    let debugLines=['بندور على: '+CODE, 'الكود بعد التنظيف: '+cleanCode(CODE)];
-    // ===== FIX الداتا القديمة: جيب الكل ودور بنفسك، مش where =====
+    let targetClean=cleanCode(CODE);
+    let targetLower=String(CODE).trim().toLowerCase();
+    let debugLines=['بندور على: '+CODE, 'الكود بعد التنظيف: '+targetClean];
     let colls=['workers','users','employees','induction'];
     for(let coll of colls){
       try{
@@ -204,16 +256,13 @@ async function init(){
         let snap=await db.collection(coll).limit(500).get();
         debugLines.push(coll+': '+snap.size+' مستند');
         for(let doc of snap.docs){
-          let raw=doc.data();
-          let w=normWorker(raw, coll);
-          // قارن بالكود بكل الطرق
-          let isMatch = false;
-          if(w.code && cleanCode(w.code)===cleanCode(CODE)) isMatch=true;
+          let w=normWorker(doc.data(), coll, doc.id);
+          let isMatch=false;
+          if(w.code && targetClean && cleanCode(w.code)===targetClean) isMatch=true;
           if(w.nationalId && String(w.nationalId).trim()===String(CODE).trim()) isMatch=true;
-          if(w.code && String(w.code).trim().toLowerCase()===String(CODE).trim().toLowerCase()) isMatch=true;
-          if(w.name && String(w.name).trim().toLowerCase()===String(CODE).trim().toLowerCase()) isMatch=true;
-          // لو الـ doc id نفسه هو الكود (داتا قديمة كتير كده)
-          if(doc.id && cleanCode(doc.id)===cleanCode(CODE)) { isMatch=true; if(!w.code) w.code=doc.id; }
+          if(w.code && String(w.code).trim().toLowerCase()===targetLower) isMatch=true;
+          if(w.name && String(w.name).trim().toLowerCase()===targetLower) isMatch=true;
+          if(doc.id && targetClean && cleanCode(doc.id)===targetClean) isMatch=true;
           if(isMatch){ found=w; debugLines.push('✅ لقيناه في '+coll+' - '+w.name); break; }
         }
         if(found) break;
@@ -226,24 +275,26 @@ async function init(){
       return;
     }
     currentWorker=found; renderWorker();
-    // Live - لو اتعدل في employee-file هيتحدث هنا
-    // بنسمع على الكولكشن اللي لقيناه فيه
-    try{
-      db.collection(found._coll).limit(500).onSnapshot(snap=>{
-        snap.docs.forEach(doc=>{
-          let w=normWorker(doc.data(), found._coll);
-          if(cleanCode(w.code)===cleanCode(found.code) || String(w.nationalId).trim()===String(found.nationalId).trim()){
-            Object.keys(w).forEach(k=>{if(w[k]) currentWorker[k]=w[k]}); renderWorker();
-          }
+    // Live على مستند العامل نفسه فقط (أسرع ومن غير تداخل بيانات)
+    if(found._coll && found._id){
+      try{
+        db.collection(found._coll).doc(found._id).onSnapshot(doc=>{
+          if(!doc.exists) return;
+          let w=normWorker(doc.data(), found._coll, doc.id);
+          Object.keys(w).forEach(k=>{if(w[k]) currentWorker[k]=w[k]});
+          renderWorker();
         });
-      });
-    }catch(e){}
-    // التدريبات والحوادث و PPE - Live برضو
-    db.collection('train').limit(300).onSnapshot(s=>{allData.train=s.docs.map(d=>d.data());renderLists()});
-    ['accidents','near-miss','violations','employee-violations'].forEach(c=>{try{db.collection(c).limit(300).onSnapshot(s=>{allData.inc=allData.inc.filter(d=>d._c!==c);s.docs.forEach(d=>allData.inc.push({...d.data(),_c:c}));renderLists()})}catch(e){}});
+      }catch(e){}
+    }
+    // التدريبات والحوادث و PPE - كل collection منفصل عشان مفيش حاجة تتمسح
+    db.collection('train').limit(300).onSnapshot(s=>{allData.trainByColl['train']=s.docs.map(d=>d.data());renderLists()});
+    ['trainings','training','weekly','minutes'].forEach(c=>{
+      try{db.collection(c).limit(200).get().then(s=>{allData.trainByColl[c]=s.docs.map(d=>d.data());renderLists()})}catch(e){}
+    });
+    ['accidents','near-miss','violations','employee-violations'].forEach(c=>{
+      try{db.collection(c).limit(300).onSnapshot(s=>{allData.incByColl[c]=s.docs.map(d=>d.data());renderLists()})}catch(e){}
+    });
     db.collection('store-stock').limit(300).onSnapshot(s=>{allData.ppe=s.docs.map(d=>d.data());renderLists()});
-    // كمان دور في train و weekly و minutes عشان التدريبات القديمة
-    ['trainings','training','weekly','minutes'].forEach(c=>{try{db.collection(c).limit(200).get().then(s=>{s.docs.forEach(d=>allData.train.push(d.data()));renderLists()})}catch(e){}});
   }catch(e){
     document.getElementById('loading').textContent='خطأ في التحميل: '+e.message;
   }
